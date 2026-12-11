@@ -14,10 +14,6 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::parse_input(trimmed) {
         return Some(url.to_path());
     }
-    // Relative input inside a remote folder stays on that server.
-    if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
-        return Some(here.join(trimmed).to_path());
-    }
     let mut s = trimmed.replace('/', "\\");
     // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
     if s.len() == 2 && s.ends_with(':') {
@@ -26,6 +22,9 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     let p = PathBuf::from(&s);
     let joined = if p.is_absolute() || s.starts_with("\\\\") {
         p
+    } else if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
+        // Only relative input stays on the server; local paths can leave it.
+        return Some(here.join(trimmed).to_path());
     } else {
         current.join(p)
     };
@@ -651,6 +650,30 @@ mod tests {
         );
         assert_eq!(parent(Path::new("sftp://h/")), None);
         assert_eq!(breadcrumbs(Path::new("https://h/a"))[0].0, "h");
+    }
+
+    #[test]
+    fn absolute_local_input_leaves_a_remote_folder() {
+        for current in [
+            "sftp://alice@nas/home/alice",
+            "https://dav.example.com/files/alice",
+            "mtp://phone/Internal shared storage/DCIM",
+        ] {
+            for (input, expected) in [
+                (r"C:\Windows", r"C:\Windows"),
+                (r#""C:/Program Files""#, r"C:\Program Files"),
+                ("D:", r"D:\"),
+                (r"C:\work\..\Windows", r"C:\Windows"),
+                (r"\\nas\share\docs", r"\\nas\share\docs"),
+                (r"\\nas", r"\\nas"),
+            ] {
+                assert_eq!(
+                    resolve_input(Path::new(current), input),
+                    Some(PathBuf::from(expected)),
+                    "{input} typed in {current}",
+                );
+            }
+        }
     }
 
     #[test]
